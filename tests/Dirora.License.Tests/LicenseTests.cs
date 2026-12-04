@@ -47,6 +47,8 @@ public class LicenseTests
         readonly HashSet<string> _seen = new();
         long _used;
         string _deviceFp = "";
+        /// <summary>How the last sign-in named the product: "product_id=… sku=…".</summary>
+        public string SignInFor = "";
 
         public FakeApi()
         {
@@ -77,7 +79,7 @@ public class LicenseTests
             var p = new JsonObject
             {
                 ["v"] = 2, ["status"] = "valid", ["machine_fingerprint"] = fp, ["nonce"] = nonce, ["updates_policy"] = "lifetime",
-                ["license_model"] = Floating ? "floating" : "node_locked", ["auth"] = auth,
+                ["license_model"] = Floating ? "floating" : "node_locked", ["auth"] = auth, ["sku"] = "PLAN-PRO",
                 ["issued_at"] = Iso(now), ["checkin_after"] = Iso(now + valid / 2), ["valid_until"] = Iso(now + valid),
             };
             foreach (var (k, v) in extra ?? new JsonObject()) p[k] = v?.DeepClone();
@@ -111,6 +113,7 @@ public class LicenseTests
                         ["token"] = Token(S("machine_fingerprint"), S("nonce"), "key", new JsonObject { ["license_type"] = "trial", ["expires_at"] = Iso(DateTimeOffset.UtcNow.AddDays(14)) }) });
                 case "/device/start":
                     _deviceFp = S("machine_fingerprint");
+                    SignInFor = $"product_id={S("product_id")} sku={S("sku")}";
                     return Data(new JsonObject { ["device_code"] = "dev-1", ["user_code"] = "ABCD-EFGH", ["verification_url"] = "https://shop/account/device", ["expires_in"] = 900, ["interval"] = 0 });
                 case "/device/poll":
                     if (!Approved) return Data(new JsonObject { ["status"] = "pending" });
@@ -200,9 +203,30 @@ public class LicenseTests
         api.Approved = true;
         var tok = await c.WaitForSignInAsync(s);
         Assert.Equal("user", tok.Auth);
+        Assert.Equal("PLAN-PRO", tok.Sku);
+        Assert.Equal("product_id=p-1 sku=", api.SignInFor);
         Assert.True(c.SignedIn);
         Assert.True((await c.CheckAsync()).CanRun);
         Assert.True(Make(api, "fp-1", cache).SignedIn);
+    }
+
+    [Fact]
+    public async Task SignInBySku()
+    {
+        var api = new FakeApi();
+        var c = new LicenseClient(new LicenseConfig
+        {
+            Tenant = "shop", PublicKeyHex = api.PubHex, Sku = "PLAN-FREE", Fingerprint = "fp-s", BaseUrl = "http://licence.test",
+            CachePath = TempCache(), HttpClient = new HttpClient(api),
+        });
+        await c.StartSignInAsync();
+        Assert.Equal("product_id= sku=PLAN-FREE", api.SignInFor);
+        var none = new LicenseClient(new LicenseConfig
+        {
+            Tenant = "shop", PublicKeyHex = api.PubHex, Fingerprint = "fp-n", BaseUrl = "http://licence.test",
+            CachePath = TempCache(), HttpClient = new HttpClient(api),
+        });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => none.StartSignInAsync());
     }
 
     [Fact]

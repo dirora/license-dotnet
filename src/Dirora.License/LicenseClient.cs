@@ -101,6 +101,8 @@ public sealed class Token
     [JsonPropertyName("seats")] public int Seats { get; set; }
     /// <summary>Activated with a licence file; no check-ins.</summary>
     [JsonPropertyName("offline")] public bool Offline { get; set; }
+    /// <summary>SKU of the licence's current plan; null when the product has none.</summary>
+    [JsonPropertyName("sku")] public string? Sku { get; set; }
 
     static DateTimeOffset? Parse(string? s) =>
         DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var d) ? d : null;
@@ -185,6 +187,9 @@ public sealed class LicenseConfig
     public IReadOnlyList<string> ExtraPublicKeysHex { get; init; } = Array.Empty<string>();
     /// <summary>Product id: trials and sign-in need it.</summary>
     public string? ProductId { get; init; }
+    /// <summary>Sign-in only, used when ProductId is empty: names the product by its SKU
+    /// (it stays the same when the shop renames the product).</summary>
+    public string? Sku { get; init; }
     public string BaseUrl { get; init; } = LicenseClient.DefaultBaseUrl;
     public string? Fingerprint { get; init; }
     public string? MachineLabel { get; init; }
@@ -428,8 +433,11 @@ public sealed class LicenseClient
     /// <summary>Begin signing this machine in with a customer account: show UserCode and open VerificationUrl.</summary>
     public async Task<SignIn> StartSignInAsync(CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(_cfg.ProductId)) throw new InvalidOperationException("ProductId is required for sign-in");
-        var d = await PostDataAsync("/device/start", ClientInfo(new JsonObject { ["product_id"] = _cfg.ProductId }, null), ct);
+        JsonObject product;
+        if (!string.IsNullOrEmpty(_cfg.ProductId)) product = new JsonObject { ["product_id"] = _cfg.ProductId };
+        else if (!string.IsNullOrEmpty(_cfg.Sku)) product = new JsonObject { ["sku"] = _cfg.Sku };
+        else throw new InvalidOperationException("ProductId or Sku is required for sign-in");
+        var d = await PostDataAsync("/device/start", ClientInfo(product, null), ct);
         return new SignIn(d.GetProperty("device_code").GetString()!, d.GetProperty("user_code").GetString()!,
             d.GetProperty("verification_url").GetString()!, d.GetProperty("expires_in").GetInt32(), d.GetProperty("interval").GetInt32(), _now());
     }
